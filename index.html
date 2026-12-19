@@ -89,6 +89,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:none}
 .check{grid-column:1/-1;display:flex;gap:10px;align-items:flex-start;font-size:14px}
 .check input{width:20px;height:20px;accent-color:var(--accent);flex:none;margin-top:1px}
 .risk{grid-column:1/-1;border:1px solid var(--bad);background:color-mix(in srgb,var(--bad) 12%,var(--surface));border-radius:8px;padding:10px 12px;font-size:14px}
+.risk.info{border-color:var(--line);background:var(--surface-2);color:var(--muted)}.risk.info b{color:var(--fg)}
+.risk.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
+.risk.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--surface))}
+.calc{font-family:var(--display);font-size:22px;font-weight:700;letter-spacing:.04em;padding:6px 0;text-transform:uppercase}
+.calc.Rojo{color:var(--bad)}.calc.Amarillo{color:var(--warn)}.calc.Verde{color:var(--ok)}
 .err{color:var(--bad);font-size:13px}
 .invalid{border-color:var(--bad)!important}
 .invalid .opt span{border-color:var(--bad)}
@@ -212,40 +217,152 @@ const persona=(cargos,consent)=>['Responsable',[
   F('observaciones','Observaciones','textarea')]];
 
 /* ================= areas ================= */
+/* PSH-F02 · Ficha de atención psicosocial en emergencias */
+const TR_AT='Atención (ficha de terreno)',TR_SEG='Seguimiento (módulo B)';
+const AUT_SI='Autoriza',AUT_NO='No autoriza (solo datos mínimos)',AUT_NP='No fue posible pedirla por su estado';
+const CD_TXT='Activación de Código Dorado (Res. 347 de 2026)';
+const BANDERAS=['Dolor en el pecho','Dificultad para respirar','Desmayo o convulsión','Confusión o desorientación','Golpe en la cabeza','Autolesión o posible sobredosis'];
+const ESC=['1','2','3','NE'];
+const IND=[['iA','A. Seguridad y protección',['se siente a salvo','seguridad condicionada, temor a lo que viene','amenaza activa o desprotección']],
+  ['iB','B. Autonomía y afrontamiento',['decide y moviliza sus recursos','funciona, pero necesita orientación','bloqueo, no logra decidir']],
+  ['iC','C. Conexión y red de apoyo',['red activa y accesible','red frágil, lejana o afectada','aislamiento o ruptura de redes']],
+  ['iD','D. Calma y regulación',['calma recuperada, discurso coherente','malestar con fluctuaciones','desregulación aguda o crisis persistente']]];
+const DES_SIN=['Cierre en el sitio con recomendaciones','Atención fallida (abandono, interrupción o sin contacto)'];
+const SEG_O=['No requiere','Llamada en 24 h','Llamada en 72 h','Llamada en 7 días'];
+const isAt=r=>r.tipoRegistro!==TR_SEG;
+const ident=r=>r.autorizacion!==AUT_NO;
+function edadDe(r){const e=num(r.edad);if(e!=null)return e;if(!r.fechaNac)return null;const b=new Date(r.fechaNac+'T00:00'),n=new Date();if(isNaN(b))return null;let a=n.getFullYear()-b.getFullYear();if(n<new Date(n.getFullYear(),b.getMonth(),b.getDate()))a--;return a>=0&&a<130?a:null}
+const cursoDe=e=>e==null?'':e<=5?'Primera infancia (0–5)':e<=11?'Infancia (6–11)':e<=17?'Adolescencia (12–17)':e<=28?'Juventud (18–28)':e<=59?'Adultez (29–59)':'Vejez (60 y más)';
+const menor=r=>{const e=edadDe(r);return e!=null&&e<18};
+function semaforoDe(r){
+  if(r.riesgoObs||[r.q4,r.q5,r.q7].includes('Sí')||(r.q6==='Sí'&&r.q6r==='Sí'))return 'Rojo';
+  if(r.q3==='Sí'||r.q6==='Sí')return 'Amarillo';
+  if(r.q1&&r.q2&&r.q6&&r.q7)return 'Verde';
+  return '';
+}
+const deriva=r=>(r.desenlace||[]).some(d=>!DES_SIN.includes(d));
+const needsFollow=r=>r.seguimiento==='Sí'||(!!r.seguimiento&&r.seguimiento!=='No'&&r.seguimiento!=='No requiere');
+const remitido=r=>deriva(r)||(!!r.remision&&r.remision!=='No requiere');
+const hasSeg=r=>!!r.codigo&&allRecords().some(x=>x.tipoRegistro===TR_SEG&&(x.fichaOrigen||'').trim().toUpperCase()===String(r.codigo).toUpperCase());
+
 const AREAS = [
-{ id:'psh', sigla:'PSH', nombre:'Psicosocial y Humanitaria', rol:'Atención psicosocial', pre:'PSH', form:'Registro de atención psicosocial',
+{ id:'psh', sigla:'PSH', nombre:'Psicosocial y Humanitaria', rol:'Ficha de atención PSH-F02', pre:'PSH', form:'Ficha de atención psicosocial · PSH-F02',
   sections:[
-   ['Datos del evento',[F('fecha','Fecha','date',{req:1,half:1}),F('hora','Hora','time',{req:1,half:1}),F('municipio','Municipio','text',{req:1,half:1}),F('lugar','Vereda, barrio o sector','text',{half:1}),
-     F('tipoEvento','Evento que originó la atención','select',{req:1,o:['Accidente de tránsito','Búsqueda y rescate','Inundación / avenida torrencial','Deslizamiento','Incendio','Evento masivo / aglomeración','Emergencia médica','Fallecimiento','No aplica (atención directa o actividad programada)','Otro']}),
-     F('motivo','Motivo de la atención psicosocial','select',{req:1,o:['Crisis emocional individual','Crisis por violencia intrafamiliar o de género','Código Dorado','Duelo / notificación de fallecimiento','Apoyo emocional a integrantes del GRI','Actividad preventiva o psicoeducación','Otro']}),
-     F('_cd','<b>Código Dorado:</b> no dejes sola a la persona, avisa de inmediato a la coordinación y activa la ruta (urgencias o Línea 106; en emergencia, 123). Marca el riesgo en Valoración y registra la remisión en Cierre.','note',{s:r=>r.motivo==='Código Dorado'}),
-     F('descripcionEvento','Descripción breve de la situación','textarea',{ph:'Qué pasó y cómo llegó el caso a PSH'})]],
-   ['Persona atendida',[F('anonimo','La persona no se identificó o no quiso dar sus datos','check'),
-     F('nombre','Nombre completo','text',{half:1,s:r=>!r.anonimo}),F('documento','Documento','text',{half:1,s:r=>!r.anonimo}),
-     F('edad','Edad','number',{half:1}),F('sexo','Sexo','select',{half:1,o:['Femenino','Masculino','Otro / prefiere no decir']}),
-     F('rol','Relación con el evento','select',{req:1,half:1,o:['Afectado(a) directo(a)','Familiar o allegado(a)','Testigo','Integrante del GRI / rescatista','Comunidad','Otro']}),
-     F('telefono','Teléfono de contacto','tel',{half:1,s:r=>!r.anonimo}),
-     F('enfoque','Enfoque diferencial','multi',{o:['Niño, niña o adolescente','Persona mayor','Persona con discapacidad','Gestante','Pertenencia étnica','Ninguno']})]],
-   ['Valoración',[F('reacciones','Reacciones observadas','multi',{req:1,o:['Ansiedad / angustia','Llanto','Shock o bloqueo','Desorientación','Agitación / irritabilidad','Miedo intenso','Culpa','Duelo agudo','Síntomas físicos (temblor, náusea, mareo)','Sin afectación evidente']}),
-     F('nivel','Nivel de afectación','radio',{req:1,o:['Leve','Moderado','Severo']}),
-     F('riesgo','¿Hay riesgo para sí mismo(a) o para otros?','radio',{req:1,o:NOSI}),
-     F('_r','<b>Activa la ruta de inmediato:</b> no dejes sola a la persona, avisa a la coordinación y remite a urgencias o a la Línea 106 (en emergencia, 123). Registra la remisión en Cierre.','note',{s:r=>r.riesgo==='Sí'})]],
-   ['Intervención',[F('intervencion','Tipo de intervención','multi',{req:1,o:['Primeros Auxilios Psicológicos (PAP)','Contención emocional','Orientación e información','Acompañamiento a familiares','Acompañamiento en notificación de fallecimiento','Técnicas de regulación (respiración, anclaje)','Intervención grupal','Desmovilización / defusing con el equipo']}),
-     F('duracion','Duración (minutos)','number',{half:1}),F('descripcion','Descripción de la intervención','textarea',{ph:'Qué se hizo, cómo respondió la persona y acuerdos'})]],
-   ['Cierre',[F('estadoFinal','Estado al finalizar','radio',{req:1,o:['Estable','Parcialmente estable','Requiere atención especializada']}),
-     F('remision','Remisión','select',{req:1,half:1,o:['No requiere','EPS / IPS','Hospital / urgencias','Línea 106','ICBF','Comisaría de Familia','Policía','Otra']}),
-     F('remisionOtra','¿A dónde?','text',{half:1,s:r=>r.remision==='Otra'}),
-     F('seguimiento','¿Requiere seguimiento?','radio',{req:1,half:1,o:NOSI}),F('fechaSeguimiento','Fecha de seguimiento','date',{half:1,s:r=>r.seguimiento==='Sí'})]],
-   persona(['Psicólogo(a)','Voluntario(a) PSH','Coordinador(a) PSH','Otro'],'La persona dio su consentimiento verbal para la atención y el registro de sus datos')],
-  date:r=>r.fecha, title:r=>`${r.motivo||r.tipoEvento} · ${r.municipio}`, sub:r=>r.anonimo?'Persona no identificada':(r.nombre||'Sin nombre'),
-  status:r=>({'Estable':'ok','Parcialmente estable':'warn','Requiere atención especializada':'bad'})[r.estadoFinal],
-  follow:{when:r=>r.seguimiento==='Sí', label:'Seguimiento'},
-  charts:[['Motivo de la atención','motivo'],['Tipos de intervención','intervencion'],['Eventos que originaron la atención','tipoEvento'],['Nivel de afectación','nivel'],['Remisiones','remision']],
+   ['Tipo de registro',[F('tipoRegistro','¿Qué vas a registrar?','radio',{req:1,def:TR_AT,o:[TR_AT,TR_SEG]}),
+     F('_tr','Esta ficha registra acompañamiento psicosocial y primeros auxilios psicológicos. <b>No es una historia clínica</b>: no escribas diagnósticos ni tratamientos. La vida y la seguridad van primero (bloques D y F).','note',{cls:'info',s:r=>r.tipoRegistro!==TR_SEG}),
+     F('_trs','El seguimiento se hace <b>después</b> de la emergencia (llamada o visita). Usa el código de la ficha original, que aparece en Mis registros.','note',{cls:'info',s:r=>r.tipoRegistro===TR_SEG})]],
+   ['A. Datos de la atención',[F('fecha','Fecha','date',{req:1,half:1}),F('hora','Hora de inicio','time',{req:1,half:1}),
+     F('horaFin','Hora de finalización','time',{half:1}),F('municipio','Municipio','text',{req:1,half:1}),
+     F('lugar','Lugar o dirección','text'),F('evento','Evento o incidente','text',{req:1,ph:'Qué pasó: accidente, inundación, búsqueda, crisis en vía pública…'}),
+     F('crue','N.° de caso CRUE Bello','text',{half:1,ph:'Si el caso viene del CRUE'}),F('sci','N.° de incidente SCI','text',{half:1}),
+     F('activo','¿Quién activó al GRI?','select',{req:1,half:1,o:['CRUE Bello','Línea 123 / central','Organismo de socorro','Comunidad / vecino','Familiar','La persona misma','Integrante GRI','Otro']}),
+     F('modalidad','Modalidad','radio',{req:1,half:1,o:['Presencial','Telefónica','Virtual']}),
+     F('duracion','Duración (minutos)','calc',{hide:1,c:r=>mins(r.hora,r.horaFin)})],r=>r.tipoRegistro!==TR_SEG],
+   ['B. Autorización de datos',[F('_aut','Lee o explica a la persona: <i>“Autorizo al GRI a guardar estos datos, incluidos datos sensibles sobre mi salud y mi situación, solo para acompañarme, activar rutas de atención y hacerme seguimiento. Responder sobre datos sensibles es opcional. Puedo conocer, corregir o pedir que borren mis datos. En informes solo se usarán datos sin mi nombre.”</i> (Ley 1581 de 2012). Si es menor de 18 años, autoriza su representante.','note',{cls:'info'}),
+     F('autorizacion','Respuesta','radio',{req:1,o:[AUT_SI,AUT_NO,AUT_NP]}),
+     F('autorizaQuien','Quién autoriza (la persona o su representante y parentesco)','text',{s:r=>r.autorizacion===AUT_SI}),
+     F('_autNo','No escribas nombre, documento, teléfono ni contacto: solo los datos mínimos de la atención.','note',{cls:'warn',s:r=>r.autorizacion===AUT_NO}),
+     F('_autNp','Registra solo lo indispensable para proteger su vida y pide la autorización en el seguimiento.','note',{cls:'warn',s:r=>r.autorizacion===AUT_NP})],r=>r.tipoRegistro!==TR_SEG],
+   ['C. Persona atendida',[F('nombre','Nombres y apellidos','text',{half:1,s:ident}),F('nombreIdentitario','Nombre identitario (si es distinto)','text',{half:1,s:ident}),
+     F('tipoDoc','Tipo de documento','select',{half:1,s:ident,o:['CC','TI','RC','CE','PPT','Pasaporte','Sin documento']}),F('documento','N.° de documento','text',{half:1,s:ident}),
+     F('fechaNac','Fecha de nacimiento','date',{half:1}),F('edad','Edad (años)','number',{half:1}),
+     F('cursoVida','Curso de vida','calc',{half:1,c:r=>cursoDe(edadDe(r))}),
+     F('sexo','Sexo','select',{half:1,o:['Mujer','Hombre','Intersexual']}),
+     F('telefono','Teléfono','tel',{half:1,s:ident}),F('nacionalidad','Nacionalidad','text',{half:1}),
+     F('eps','EPS','text',{half:1}),F('regimen','Régimen de salud','select',{half:1,o:['Contributivo','Subsidiado','Especial','No afiliado','No sabe']}),
+     F('rol','Relación con el evento','select',{half:1,o:['Afectado(a) directo(a)','Familiar o allegado(a)','Testigo','Integrante del GRI / rescatista','Comunidad','Otro']}),
+     F('contactoEmergencia','Contacto de emergencia (nombre, parentesco y teléfono)','text',{s:ident}),
+     F('acudiente','Acudiente o representante (nombre, parentesco, documento y teléfono)','text',{s:r=>menor(r)&&ident(r)}),
+     F('nnaSolo','Niño, niña o adolescente SIN adulto responsable','check',{s:menor}),
+     F('_nna','<b>No lo dejes solo.</b> Activa de inmediato ICBF (línea 141) o Policía de Infancia y Adolescencia (123) y regístralo en el cierre.','note',{s:r=>menor(r)&&r.nnaSolo})],r=>r.tipoRegistro!==TR_SEG],
+   ['D. Primeros auxilios',[F('_d','Nivel socorrista, sin diagnósticos. Sirve para descartar que lo emocional sea un problema físico.','note',{cls:'info'}),
+     F('revision','Revisión rápida (marca lo que se cumple)','multi',{o:['Consciente y orientada','Respira con normalidad','Tiene lesiones visibles o sangrado']}),
+     F('lesiones','¿Qué lesiones?','text',{s:r=>(r.revision||[]).includes('Tiene lesiones visibles o sangrado')}),
+     F('horaSV','Hora de signos vitales','time',{half:1}),F('fc','FC (lpm)','number',{half:1}),F('fr','FR (rpm)','number',{half:1}),
+     F('spo2','SpO₂ (%)','number',{half:1}),F('pa','Presión arterial (mmHg)','text',{half:1,ph:'120/80'}),F('temp','Temperatura (°C)','number',{half:1}),
+     F('sS','S · Síntomas','text',{half:1}),F('sA','A · Alergias','text',{half:1}),F('sM','M · Medicamentos','text',{half:1}),
+     F('sP','P · Antecedentes','text',{half:1}),F('sL','L · Última comida','text',{half:1}),F('sE','E · Eventos previos','text',{half:1}),
+     F('ademas','Además','multi',{o:['Alcohol o sustancias en las últimas horas','Embarazo']}),
+     F('banderas','Banderas rojas','multi',{req:1,o:[...BANDERAS,'Ninguna']}),
+     F('_band','<b>Atención médica primero</b> (EMT del GRI o línea 123). La atención psicosocial continúa después.','note',{s:r=>(r.banderas||[]).some(b=>b!=='Ninguna')}),
+     F('verifico','Verificó','text',{half:1})],r=>r.tipoRegistro!==TR_SEG],
+   ['E. Tipo y motivo de la atención',[F('tipoAtencion','Tipo de atención','multi',{req:1,o:['Primeros auxilios psicológicos','Emergencia psicosocial','Crisis','Duelo','Acompañamiento a familias o personas buscadoras','Comunicación de malas noticias','Atención a intervinientes del GRI',CD_TXT,'Código Fucsia','Otro']}),
+     F('_cdE','<b>Código Dorado:</b> no dejes sola a la persona y completa el tamizaje del bloque F.','note',{s:r=>(r.tipoAtencion||[]).includes(CD_TXT)}),
+     F('llegada','Descripción de la llegada','textarea',{req:1,ph:'Estado físico y emocional, actitud inicial, acompañantes y entorno al primer contacto'}),
+     F('motivo','Motivo de la atención','textarea',{req:1,ph:'Lo que pide la persona con sus palabras, el evento que lo desencadenó o la razón de la activación'})],r=>r.tipoRegistro!==TR_SEG],
+   ['F. Tamizaje de riesgo',[F('_f','Pregunta <b>siempre</b>, con calma y en privado. Preguntar por el suicidio no lo provoca y sí protege. Lee las preguntas tal como están. Todas se refieren al <b>último mes</b>.','note',{cls:'info'}),
+     F('q1','1. ¿Ha deseado estar muerto(a) o poder dormirse y no despertar?','radio',{req:1,o:NOSI}),
+     F('q2','2. ¿Ha tenido realmente la idea de quitarse la vida?','radio',{req:1,o:NOSI}),
+     F('q3','3. ¿Ha pensado en cómo lo haría?','radio',{req:1,o:NOSI,s:r=>r.q2==='Sí'}),
+     F('q4','4. ¿Ha tenido esas ideas con alguna intención de llevarlas a cabo?','radio',{req:1,o:NOSI,s:r=>r.q2==='Sí'}),
+     F('q5','5. ¿Ha empezado a planear, o ya planeó, los detalles de cómo hacerlo? ¿Piensa llevar a cabo ese plan?','radio',{req:1,o:NOSI,s:r=>r.q2==='Sí'}),
+     F('q6','6. ¿Alguna vez ha hecho algo, empezado a hacer algo o se ha preparado para terminar con su vida?','radio',{req:1,o:NOSI}),
+     F('q6r','¿Fue en los últimos 3 meses?','radio',{req:1,o:NOSI,s:r=>r.q6==='Sí'}),
+     F('q7','7. ¿Expresa intención de hacer daño a otra persona, o hay armas o medios letales a su alcance?','radio',{req:1,o:NOSI}),
+     F('riesgoObs','Observo riesgo inminente aunque las respuestas no lo indiquen','check'),
+     F('semaforo','Resultado del semáforo','calc',{c:semaforoDe}),
+     F('riesgo','Riesgo para sí o para otros','calc',{hide:1,c:r=>{const s=semaforoDe(r);return s==='Rojo'||s==='Amarillo'?'Sí':s?'No':''}}),
+     F('_rojo','<b>ROJO · ACTIVA CÓDIGO DORADO YA</b> por la línea del territorio. No dejes sola a la persona, retira medios letales y acompáñala hasta entregarla al servicio de salud.','note',{s:r=>semaforoDe(r)==='Rojo'}),
+     F('_amar','<b>AMARILLO · moderado.</b> Remite a salud mental el mismo día (EPS o línea del territorio), haz un plan de seguridad con su red y programa seguimiento en 24 horas.','note',{cls:'warn',s:r=>semaforoDe(r)==='Amarillo'}),
+     F('_verde','<b>VERDE · bajo.</b> Continúa los primeros auxilios psicológicos y entrega líneas de ayuda. Si respondió Sí en la 1 o la 2, recomienda valoración por salud mental.','note',{cls:'ok',s:r=>semaforoDe(r)==='Verde'}),
+     F('cdActivado','¿Se activó Código Dorado?','radio',{req:1,half:1,o:NOSI,s:r=>semaforoDe(r)==='Rojo'||(r.tipoAtencion||[]).includes(CD_TXT)}),
+     F('cdHora','Hora de activación','time',{half:1,req:1,s:r=>r.cdActivado==='Sí'}),
+     F('cdLinea','Línea o canal usado','text',{half:1,s:r=>r.cdActivado==='Sí'}),
+     F('cdRecibe','Quién recibió / radicado','text',{half:1,s:r=>r.cdActivado==='Sí'}),
+     F('_cssrs','Preguntas basadas en la versión de tamizaje de la Escala Columbia (C-SSRS). Quien la aplique debe haber hecho el entrenamiento en la escala.','note',{cls:'info'})],r=>r.tipoRegistro!==TR_SEG],
+   ['G. Indicadores de la atención',[F('_g','<b>1</b> favorable · <b>2</b> intermedio · <b>3</b> crítico · <b>NE</b> no evaluable. Marca al llegar y al cierre.','note',{cls:'info'}),
+     ...IND.flatMap(([k,n,d])=>[F('_'+k,`<b>${n}</b><br>1: ${d[0]} · 2: ${d[1]} · 3: ${d[2]}`,'note',{cls:'info'}),
+       F(k+'Lleg',n+' · al llegar','radio',{req:1,half:1,o:ESC}),F(k+'Cierre',n+' · al cierre','radio',{req:1,half:1,o:ESC})]),
+     F('iE','E. Progreso al cierre (1 mejoría clara · 2 avance leve · 3 sin cambios o empeoró)','radio',{req:1,o:ESC}),
+     F('obsIndicadores','Observaciones de los indicadores','textarea')],r=>r.tipoRegistro!==TR_SEG],
+   ['H. Acciones realizadas',[F('acciones','Acciones de primeros auxilios psicológicos','multi',{req:1,o:['Presentación y contacto','Seguridad y confort (lugar seguro, abrigo, agua)','Estabilización emocional (respiración, anclaje)','Escucha activa sin presionar a contar','Información práctica','Ayuda con necesidades básicas','Reconexión con familia o red de apoyo','Explicación de reacciones normales','Plan de seguridad','Retiro o aseguramiento de medios letales','Vinculación a servicios o rutas','Otra']}),
+     F('notasIntervencion','Notas de la intervención','textarea',{ph:'Qué se hizo, cómo respondió la persona y acuerdos'})],r=>r.tipoRegistro!==TR_SEG],
+   ['I. Cierre y derivación',[F('desenlace','Desenlace','multi',{req:1,o:[...DES_SIN,'Derivado a SANAMENTE','Derivado a su red de apoyo propia','Traslado a centro asistencial (urgencias, salud mental)','Remitido a protección (ICBF, Comisaría, Policía)','Código Dorado activado','Otro']}),
+     F('entidad','Entidad que recibe','text',{half:1,s:deriva}),F('recibe','Nombre de quien recibe','text',{half:1,s:deriva}),
+     F('horaEntrega','Hora','time',{half:1,s:deriva}),F('lineaUsada','Teléfono o línea usada','text',{half:1,s:deriva}),
+     F('motivoDerivacion','Motivo de la derivación','text',{s:deriva}),
+     F('seguimiento','Seguimiento','select',{req:1,half:1,o:SEG_O}),
+     F('fechaSeguimiento','Fecha programada','date',{half:1,req:1,s:r=>needsFollow(r)}),
+     F('respSeguimiento','Responsable del seguimiento','text',{s:r=>needsFollow(r)}),
+     F('_lineas','<b>Líneas útiles:</b> Emergencias 123 · ICBF 141 · Orientación a mujeres víctimas de violencia 155 · Código Dorado y SANAMENTE: las del territorio.','note',{cls:'info'})],r=>r.tipoRegistro!==TR_SEG],
+   ['Seguimiento · Módulo B',[F('fichaOrigen','Código de la ficha original','text',{req:1,ph:'PSH-20261219-1430-AB12'}),
+     F('fechaSeg','Fecha del seguimiento','date',{req:1,half:1}),F('modalidadSeg','Modalidad','radio',{req:1,half:1,o:['Visita','Llamada','Virtual']}),
+     F('contactoLogrado','¿Se logró el contacto?','radio',{req:1,half:1,o:NOSI}),
+     F('estadoActual','¿Cómo está la persona frente a la atención inicial?','radio',{req:1,half:1,o:['Mejor','Igual','Peor'],s:r=>r.contactoLogrado==='Sí'}),
+     F('riesgoSeg','¿Hoy hay riesgo para sí o para otros?','radio',{req:1,o:NOSI,s:r=>r.contactoLogrado==='Sí'}),
+     F('_rs','<b>Activa la ruta de inmediato</b> (Código Dorado o 123) y registra una nueva ficha de atención.','note',{s:r=>r.riesgoSeg==='Sí'}),
+     F('_mb','Las preguntas de enfoque diferencial son <b>opcionales</b>: pregunta solo lo que sirva para orientar a la persona.','note',{cls:'info',s:r=>r.contactoLogrado==='Sí'})],r=>r.tipoRegistro===TR_SEG],
+   ['B1. Datos sociodemográficos',[F('residencia','Lugar de residencia (barrio, municipio)','text',{half:1}),F('estrato','Estrato','select',{half:1,o:['1','2','3','4','5','6','No sabe']}),
+     F('escolaridad','Mayor nivel de estudios','select',{half:1,o:['Ninguno','Primaria','Secundaria','Técnico o tecnológico','Universitario','Posgrado']}),F('ocupacion','Ocupación','text',{half:1}),
+     F('etnia','Grupo étnico (DANE)','radio',{o:['Indígena','Negro(a), afrodescendiente, afrocolombiano(a)','Raizal','Palenquero(a)','Rrom (gitano)','Ninguno','Prefiere no responder']}),
+     F('campesino','¿Se reconoce como campesino(a)?','radio',{half:1,o:['Sí','No','Prefiere no responder']}),
+     F('genero','Identidad de género (opcional)','radio',{half:1,o:['Cisgénero','Transgénero','No binario','Otra','Prefiere no responder']}),
+     F('enfoque','Enfoque diferencial (opcional)','multi',{o:['Niñez y adolescencia en riesgo','Persona mayor con dependencia','Persona con discapacidad','Víctima del conflicto o desplazamiento','Migrante o refugiado(a)','Población LGBTIQ+','Pobreza extrema o habitabilidad en calle','Persona privada de la libertad o pospenada','Líder o lideresa social','Persona en reincorporación','Testigo de un delito','Madre u otra persona buscadora']}),
+     F('_enf','Datos como reincorporación, antecedentes penales o condición de testigo pueden poner en riesgo a la persona: regístralos solo si cambian la ruta.','note',{cls:'warn'})],r=>r.tipoRegistro===TR_SEG&&r.contactoLogrado==='Sí'],
+   ['B2–B4. Riesgos y vulneraciones',[F('riesgoSeguridad','Seguridad y riesgo inminente (marca las que aplican)','multi',{o:['Vivienda dañada o en zona de amenaza','Peligro ambiental (inundación, deslizamiento, insalubridad)','Amenaza contra la vida o la integridad','Convive con el agresor','Sin agua, alimentos o saneamiento']}),
+     F('riesgoAcumulado','Acumulación de vulnerabilidades','multi',{o:['Pérdida total de medios de vida','Hacinamiento o vivienda precaria','Carga excesiva de cuidado','Barreras de acceso (transporte, comunicación)','Discriminación o estigma','Sin servicios públicos']}),
+     F('vulneraciones','Vulneraciones de derechos','multi',{o:['NNA en riesgo (desescolarización, trabajo infantil, maltrato)','Separación familiar','Violencia basada en género o intrafamiliar','Persona mayor o con discapacidad sin red','Gestante o lactante en riesgo']}),
+     F('_vul','<b>Hay una vulneración de derechos:</b> activa la ruta de protección (ICBF 141, Comisaría de Familia o Policía 123).','note',{s:r=>(r.vulneraciones||[]).length>0})],r=>r.tipoRegistro===TR_SEG&&r.contactoLogrado==='Sí'],
+   ['B5–B6. Factores protectores',[F('protectores','Entornos protectores','multi',{o:['Los NNA siguen estudiando','Hay espacios seguros de juego','Actividad deportiva o recreativa','Procesos culturales o artísticos','Oferta institucional o comunitaria activa','El evento rompió las rutinas de esparcimiento']}),
+     F('tejido','Tejido social y capacidades','multi',{o:['Red familiar activa','Red vecinal o comunitaria solidaria','Pertenece a una organización (JAC, grupos)','Tiene estrategias propias de protección','Confía en las instituciones y acepta rutas']}),
+     F('otraInfo','Otra información relevante y acuerdos','textarea')],r=>r.tipoRegistro===TR_SEG&&r.contactoLogrado==='Sí'],
+   ['J. Quién atiende',[F('interviniente','Nombre de quien atiende','text',{req:1,half:1}),
+     F('cargo','Rol','select',{req:1,half:1,o:['Socorrista con formación en PAP','Psicólogo(a)','Estudiante en práctica supervisado','Coordinador(a) PSH','Otro']}),
+     F('docInterviniente','Documento','text',{half:1}),F('rethus','RETHUS (si aplica)','text',{half:1}),
+     F('observaciones','Observaciones','textarea'),
+     F('_cust','<b>Custodia:</b> esta ficha tiene datos sensibles. Solo la ven quien la registró y la coordinación. No tomes capturas de pantalla ni la envíes por chat.','note',{cls:'info'})]]],
+  date:r=>r.fecha||r.fechaSeg,
+  title:r=>r.tipoRegistro===TR_SEG?`Seguimiento · ${r.fichaOrigen||''}`:`${(r.tipoAtencion&&r.tipoAtencion[0])||r.motivo||r.tipoEvento||'Atención'} · ${r.municipio||''}`,
+  sub:r=>r.tipoRegistro===TR_SEG?(r.contactoLogrado==='Sí'?`Contacto logrado · ${r.estadoActual||''}`:'Sin contacto'):`${r.semaforo?'Semáforo '+r.semaforo+' · ':''}${r.anonimo||r.autorizacion===AUT_NO||!r.nombre?'Persona no identificada':r.nombre}`,
+  status:r=>r.tipoRegistro===TR_SEG?(r.riesgoSeg==='Sí'?'bad':({'Mejor':'ok','Igual':'warn','Peor':'bad'})[r.estadoActual]):r.semaforo?({'Verde':'ok','Amarillo':'warn','Rojo':'bad'})[r.semaforo]:({'Estable':'ok','Parcialmente estable':'warn','Requiere atención especializada':'bad'})[r.estadoFinal],
+  follow:{when:r=>isAt(r)&&needsFollow(r)&&!hasSeg(r), label:'Seguimiento'},
+  charts:[['Tipo de atención','tipoAtencion'],['Semáforo de riesgo','semaforo'],['Quién activó al GRI','activo'],['Acciones realizadas','acciones'],['Desenlace','desenlace'],['Curso de vida','cursoVida']],
   kpis:[
-   {id:'seg',n:'Seguimientos realizados',u:'%',dir:'up',meta:90,c:R=>{const s=R.filter(r=>r.seguimiento==='Sí');return pct(s.filter(r=>r.seguimientoRealizado).length,s.length)},h:'De las atenciones que requerían seguimiento'},
-   {id:'riesgo',n:'Casos con riesgo remitidos',u:'%',dir:'up',meta:100,c:R=>{const s=R.filter(r=>r.riesgo==='Sí');return pct(s.filter(r=>r.remision&&r.remision!=='No requiere').length,s.length)},h:'Toda situación de riesgo debe tener remisión'},
-   {id:'consent',n:'Atenciones con consentimiento',u:'%',dir:'up',meta:100,c:R=>pct(R.filter(r=>r.consentimiento).length,R.length)},
-   {id:'dur',n:'Duración promedio de intervención',u:'min',dir:'info',c:R=>avg(R.map(r=>num(r.duracion)))},
+   {id:'seg',n:'Seguimientos realizados',u:'%',dir:'up',meta:90,c:R=>{const s=R.filter(r=>isAt(r)&&needsFollow(r));return pct(s.filter(r=>r.seguimientoRealizado||hasSeg(r)).length,s.length)},h:'De las atenciones que requerían seguimiento'},
+   {id:'riesgo',n:'Casos con riesgo remitidos',u:'%',dir:'up',meta:100,c:R=>{const s=R.filter(r=>isAt(r)&&r.riesgo==='Sí');return pct(s.filter(remitido).length,s.length)},h:'Semáforo rojo o amarillo con derivación'},
+   {id:'cd',n:'Casos rojos con Código Dorado activado',u:'%',dir:'up',meta:100,c:R=>{const s=R.filter(r=>isAt(r)&&r.semaforo==='Rojo');return pct(s.filter(r=>r.cdActivado==='Sí').length,s.length)}},
+   {id:'consent',n:'Atenciones con autorización de datos',u:'%',dir:'up',meta:100,c:R=>{const s=R.filter(isAt);return pct(s.filter(r=>r.consentimiento||r.autorizacion===AUT_SI).length,s.length)}},
+   {id:'dur',n:'Duración promedio de la atención',u:'min',dir:'info',c:R=>avg(R.filter(isAt).map(r=>num(r.duracion)))},
   ]},
 { id:'emt', sigla:'EMT', nombre:'Equipo Médico de Emergencias', rol:'Atención prehospitalaria', pre:'EMT', form:'Registro de atención prehospitalaria',
   sections:[
@@ -432,7 +549,8 @@ function secVisible(s,r){return !s[2]||s[2](r)}
 function fieldHTML(f){
   const cls=`f${f.half?' half':''}`, rq=f.req?' req':'', e=S.errors[f.k]?`<div class="err">${esc(S.errors[f.k])}</div>`:'';
   const inv=S.errors[f.k]?' invalid':'';
-  if(f.t==='note') return `<div class="risk" data-w="${f.k}">${f.l}</div>`;
+  if(f.t==='note') return `<div class="risk ${f.cls||''}" data-w="${f.k}">${f.l}</div>`;
+  if(f.t==='calc') return f.hide?'':`<div class="${cls}" data-w="${f.k}"><span class="lb">${esc(f.l)}</span><div class="calc" id="calc-${f.k}" aria-live="polite">—</div></div>`;
   if(f.t==='check') return `<label class="check" data-w="${f.k}"><input type="checkbox" id="${f.k}" name="${f.k}"> ${esc(f.l)}</label>`;
   if(f.t==='radio'||f.t==='multi'){
     const type=f.t==='radio'?'radio':'checkbox';
@@ -447,11 +565,12 @@ function fieldHTML(f){
 function readForm(a){
   const fd=new FormData($('#form')), r={};
   a.fields.forEach(f=>{
+    if(f.t==='calc') return;
     if(f.t==='multi') r[f.k]=fd.getAll(f.k);
     else if(f.t==='check') r[f.k]=!!(document.getElementById(f.k)||{}).checked;
     else { const v=fd.get(f.k); r[f.k]=v==null?'':String(v).trim(); if(f.t==='number'&&r[f.k]!=='') r[f.k]=Number(r[f.k]); }
   });
-  a.sections.forEach(s=>s[1].forEach(f=>{ if(f.t==='note') return; if(!secVisible(s,r)||!visible(f,r)) r[f.k]=f.t==='multi'?[]:f.t==='check'?false:''; }));
+  a.sections.forEach(s=>s[1].forEach(f=>{ if(f.t==='note') return; if(f.t==='calc'){ r[f.k]=secVisible(s,r)&&visible(f,r)?f.c(r):''; return; } if(!secVisible(s,r)||!visible(f,r)) r[f.k]=f.t==='multi'?[]:f.t==='check'?false:''; }));
   return r;
 }
 function fillForm(a,r){
@@ -460,10 +579,10 @@ function fillForm(a,r){
     else{const el=document.getElementById(f.k);if(!el)return;if(f.t==='check')el.checked=!!v;else el.value=v??''}});
 }
 function applyVisibility(a){
-  const fd=new FormData($('#form')), raw={};
-  a.fields.forEach(f=>{ if(f.t==='multi') raw[f.k]=fd.getAll(f.k); else if(f.t==='check') raw[f.k]=!!(document.getElementById(f.k)||{}).checked; else raw[f.k]=fd.get(f.k)||''; });
+  const raw=readForm(a);
   a.sections.forEach((s,i)=>{const fs=document.getElementById('sec'+i); if(fs) fs.hidden=!secVisible(s,raw);
-    s[1].forEach(f=>{const w=document.querySelector(`[data-w="${f.k}"]`); if(w) w.hidden=!visible(f,raw)})});
+    s[1].forEach(f=>{const w=document.querySelector(`[data-w="${f.k}"]`); if(w) w.hidden=!visible(f,raw);
+      if(f.t==='calc'){const el=document.getElementById('calc-'+f.k); if(el){const v=raw[f.k]; el.textContent=v===''||v==null?'—':v; el.className='calc '+String(v||'')}}})});
 }
 function validate(a,r){
   const e={};
@@ -625,9 +744,10 @@ function wireForm(){
   if(S.pending)fillForm(a,S.pending);else if(d)fillForm(a,d);else{
     const now=new Date(),dd=now.toLocaleDateString('en-CA'),tt=now.toTimeString().slice(0,5);
     a.fields.forEach(x=>{const el=document.getElementById(x.k);if(!el)return;
-      if(x.t==='date'&&(x.k==='fecha'||x.k==='fechaReporte'))el.value=dd;
+      if(x.t==='date'&&(x.k==='fecha'||x.k==='fechaReporte'||x.k==='fechaSeg'))el.value=dd;
       if(x.t==='time'&&['hora','horaLlamado','horaActivacion','horaInicio'].includes(x.k))el.value=tt;
       if(x.t==='month')el.value=dd.slice(0,7);});
+    a.fields.forEach(x=>{if(x.def!=null)document.querySelectorAll(`[name="${x.k}"]`).forEach(i=>i.checked=i.value===x.def)});
   }
   S.pending=null;applyVisibility(a);
   f.addEventListener('input',()=>{applyVisibility(a);clearTimeout(draftT);draftT=setTimeout(()=>{try{localStorage.setItem(DRAFT(a.id),JSON.stringify(readForm(a)))}catch(_){}},500)});
